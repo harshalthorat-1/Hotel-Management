@@ -1,0 +1,503 @@
+import { useState, useEffect } from "react";
+
+const DEFAULT_ROOMS = Array.from({ length: 30 }, (_, i) => {
+  const id = i + 101;
+  const floor = Math.floor(i / 10) + 1;
+  const types = ["Standard", "Deluxe", "Suite"];
+  const type = types[Math.floor(i / 10)];
+  const seeds = [0.3, 0.8, 0.5, 0.9, 0.2, 0.7, 0.4, 0.85, 0.6, 0.1,
+                 0.55, 0.75, 0.35, 0.95, 0.25, 0.65, 0.45, 0.88, 0.15, 0.72,
+                 0.38, 0.82, 0.48, 0.92, 0.28, 0.68, 0.42, 0.86, 0.58, 0.18];
+  const roll = seeds[i];
+  const status = roll < 0.45 ? "occupied" : roll < 0.85 ? "available" : "maintenance";
+  const guests = ["James Carter", "Lena Müller", "Priya Sharma", "Tom Hanks", "Sofia Rossi", "Ali Hassan", "Mei Lin", "Carlos Vega"];
+  return {
+    id, floor, type, status,
+    guest: status === "occupied" ? guests[i % guests.length] : null,
+    checkIn: status === "occupied" ? `2026-03-${String(10 + (i % 10)).padStart(2, "0")}` : null,
+    checkOut: status === "occupied" ? `2026-03-${String(22 + (i % 6)).padStart(2, "0")}` : null,
+  };
+});
+
+const DEFAULT_BOOKINGS = [
+  { id: 1, guest: "Oliver Bennett", room: 112, checkIn: "2026-03-21", checkOut: "2026-03-24", type: "Standard", status: "confirmed" },
+  { id: 2, guest: "Hana Yoshida", room: 215, checkIn: "2026-03-22", checkOut: "2026-03-27", type: "Deluxe", status: "confirmed" },
+  { id: 3, guest: "Marcus Webb", room: 320, checkIn: "2026-03-25", checkOut: "2026-03-30", type: "Suite", status: "pending" },
+  { id: 4, guest: "Fatima Al-Zahra", room: 108, checkIn: "2026-03-20", checkOut: "2026-03-22", type: "Standard", status: "confirmed" },
+];
+
+function loadFromStorage(key, fallback) {
+  try {
+    const val = localStorage.getItem(key);
+    return val ? JSON.parse(val) : fallback;
+  } catch { return fallback; }
+}
+
+function saveToStorage(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+const statusColor = {
+  available: "#22c55e",
+  occupied: "#3b82f6",
+  maintenance: "#f59e0b",
+};
+
+const statusBg = {
+  available: "#f0fdf4",
+  occupied: "#eff6ff",
+  maintenance: "#fffbeb",
+};
+
+const STATUS_LABELS = { available: "Available", occupied: "Occupied", maintenance: "Maintenance" };
+
+export default function HotelDashboard() {
+  const [rooms, setRooms] = useState(() => loadFromStorage("stayos_rooms", DEFAULT_ROOMS));
+  const [bookings, setBookings] = useState(() => loadFromStorage("stayos_bookings", DEFAULT_BOOKINGS));
+  const [tab, setTab] = useState("rooms");
+  const [selectedRoom, setSelectedRoom] = useState(null);
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [filterFloor, setFilterFloor] = useState("all");
+  const [checkInModal, setCheckInModal] = useState(false);
+  const [checkOutModal, setCheckOutModal] = useState(false);
+  const [bookingModal, setBookingModal] = useState(false);
+  const [form, setForm] = useState({ guest: "", checkIn: "", checkOut: "", room: "" });
+  const [newBooking, setNewBooking] = useState({ guest: "", room: "", checkIn: "", checkOut: "", type: "Standard" });
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => { saveToStorage("stayos_rooms", rooms); }, [rooms]);
+  useEffect(() => { saveToStorage("stayos_bookings", bookings); }, [bookings]);
+
+  const handleResetData = () => {
+    if (!window.confirm("Reset all data to defaults? This cannot be undone.")) return;
+    localStorage.removeItem("stayos_rooms");
+    localStorage.removeItem("stayos_bookings");
+    setRooms(DEFAULT_ROOMS);
+    setBookings(DEFAULT_BOOKINGS);
+    setSelectedRoom(null);
+    showToast("Data reset to defaults", "#888");
+  };
+
+  const showToast = (msg, color = "#22c55e") => {
+    setToast({ msg, color });
+    setTimeout(() => setToast(null), 2800);
+  };
+
+  const available = rooms.filter(r => r.status === "available").length;
+  const occupied = rooms.filter(r => r.status === "occupied").length;
+  const maintenance = rooms.filter(r => r.status === "maintenance").length;
+
+  const filteredRooms = rooms.filter(r =>
+    (filterStatus === "all" || r.status === filterStatus) &&
+    (filterFloor === "all" || r.floor === Number(filterFloor))
+  );
+
+  const handleCheckIn = () => {
+    if (!form.guest || !form.checkIn || !form.checkOut) return;
+    setRooms(prev => prev.map(r =>
+      r.id === selectedRoom.id
+        ? { ...r, status: "occupied", guest: form.guest, checkIn: form.checkIn, checkOut: form.checkOut }
+        : r
+    ));
+    setSelectedRoom(prev => ({ ...prev, status: "occupied", guest: form.guest, checkIn: form.checkIn, checkOut: form.checkOut }));
+    setCheckInModal(false);
+    setForm({ guest: "", checkIn: "", checkOut: "", room: "" });
+    showToast(`${form.guest} checked in to Room ${selectedRoom.id}`);
+  };
+
+  const handleCheckOut = () => {
+    setRooms(prev => prev.map(r =>
+      r.id === selectedRoom.id
+        ? { ...r, status: "available", guest: null, checkIn: null, checkOut: null }
+        : r
+    ));
+    showToast(`Room ${selectedRoom.id} is now available`, "#3b82f6");
+    setCheckOutModal(false);
+    setSelectedRoom(null);
+  };
+
+  const handleAddBooking = () => {
+    if (!newBooking.guest || !newBooking.room || !newBooking.checkIn || !newBooking.checkOut) return;
+    const nb = { ...newBooking, id: Date.now(), room: Number(newBooking.room), status: "confirmed" };
+    setBookings(prev => [nb, ...prev]);
+    setBookingModal(false);
+    setNewBooking({ guest: "", room: "", checkIn: "", checkOut: "", type: "Standard" });
+    showToast(`Booking added for ${nb.guest}`);
+  };
+
+  const handleCancelBooking = (id) => {
+    setBookings(prev => prev.filter(b => b.id !== id));
+    showToast("Booking cancelled", "#ef4444");
+  };
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#f8f8f7", fontFamily: "'DM Sans', 'Helvetica Neue', sans-serif", color: "#1a1a1a" }}>
+      {/* Toast */}
+      {toast && (
+        <div style={{ position: "fixed", top: 24, right: 24, background: toast.color, color: "#fff", padding: "12px 22px", borderRadius: 10, fontWeight: 600, fontSize: 14, zIndex: 9999, boxShadow: "0 4px 20px rgba(0,0,0,0.12)", transition: "all 0.3s" }}>
+          {toast.msg}
+        </div>
+      )}
+
+      {/* Header */}
+      <div style={{ background: "#fff", borderBottom: "1px solid #ebebeb", padding: "0 36px", display: "flex", alignItems: "center", justifyContent: "space-between", height: 64 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{ width: 32, height: 32, background: "#1a1a1a", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <span style={{ color: "#fff", fontSize: 16 }}>⌂</span>
+          </div>
+          <span style={{ fontWeight: 700, fontSize: 18, letterSpacing: "-0.5px" }}>StayOS</span>
+          <span style={{ background: "#f0f0f0", color: "#666", fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 99, marginLeft: 4 }}>HOTEL MANAGEMENT</span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "#22c55e", fontWeight: 600, background: "#f0fdf4", padding: "4px 10px", borderRadius: 99, border: "1px solid #bbf7d0" }}>
+            <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#22c55e", display: "inline-block" }} /> Saved to Browser
+          </span>
+          <button onClick={handleResetData} style={{ padding: "6px 12px", background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 8, fontSize: 12, fontWeight: 600, color: "#888", cursor: "pointer" }}>
+            ↺ Reset Data
+          </button>
+          <div style={{ width: 34, height: 34, borderRadius: "50%", background: "#1a1a1a", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 700, fontSize: 13 }}>A</div>
+          <span style={{ fontSize: 14, fontWeight: 500 }}>Admin</span>
+        </div>
+      </div>
+
+      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "32px 24px" }}>
+        {/* Stats */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 28 }}>
+          {[
+            { label: "Available", value: available, color: "#22c55e", icon: "✓" },
+            { label: "Occupied", value: occupied, color: "#3b82f6", icon: "◉" },
+            { label: "Maintenance", value: maintenance, color: "#f59e0b", icon: "⚙" },
+          ].map(s => (
+            <div key={s.label} style={{ background: "#fff", border: "1px solid #ebebeb", borderRadius: 14, padding: "20px 24px", display: "flex", alignItems: "center", gap: 16 }}>
+              <div style={{ width: 44, height: 44, borderRadius: 12, background: s.color + "18", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, color: s.color }}>{s.icon}</div>
+              <div>
+                <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: "-1px", color: "#1a1a1a" }}>{s.value}</div>
+                <div style={{ fontSize: 13, color: "#888", fontWeight: 500 }}>{s.label} Rooms</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Tabs */}
+        <div style={{ display: "flex", gap: 4, background: "#f0f0ee", padding: 4, borderRadius: 10, width: "fit-content", marginBottom: 24 }}>
+          {["rooms", "checkin", "bookings"].map(t => (
+            <button key={t} onClick={() => setTab(t)}
+              style={{ padding: "8px 20px", borderRadius: 8, border: "none", cursor: "pointer", fontWeight: 600, fontSize: 13, background: tab === t ? "#fff" : "transparent", color: tab === t ? "#1a1a1a" : "#888", boxShadow: tab === t ? "0 1px 6px rgba(0,0,0,0.08)" : "none", transition: "all 0.2s" }}>
+              {t === "rooms" ? "🏨 Rooms" : t === "checkin" ? "👤 Check In/Out" : "📋 Bookings"}
+            </button>
+          ))}
+        </div>
+
+        {/* ROOMS TAB */}
+        {tab === "rooms" && (
+          <div style={{ display: "grid", gridTemplateColumns: selectedRoom ? "1fr 320px" : "1fr", gap: 20 }}>
+            <div>
+              {/* Filters */}
+              <div style={{ display: "flex", gap: 10, marginBottom: 18, flexWrap: "wrap" }}>
+                <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
+                  style={{ padding: "8px 14px", border: "1px solid #e0e0e0", borderRadius: 8, fontSize: 13, background: "#fff", cursor: "pointer", outline: "none" }}>
+                  <option value="all">All Statuses</option>
+                  <option value="available">Available</option>
+                  <option value="occupied">Occupied</option>
+                  <option value="maintenance">Maintenance</option>
+                </select>
+                <select value={filterFloor} onChange={e => setFilterFloor(e.target.value)}
+                  style={{ padding: "8px 14px", border: "1px solid #e0e0e0", borderRadius: 8, fontSize: 13, background: "#fff", cursor: "pointer", outline: "none" }}>
+                  <option value="all">All Floors</option>
+                  <option value="1">Floor 1 — Standard</option>
+                  <option value="2">Floor 2 — Deluxe</option>
+                  <option value="3">Floor 3 — Suite</option>
+                </select>
+                <div style={{ marginLeft: "auto", display: "flex", gap: 12, alignItems: "center" }}>
+                  {Object.entries(STATUS_LABELS).map(([k, v]) => (
+                    <span key={k} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "#666" }}>
+                      <span style={{ width: 10, height: 10, borderRadius: "50%", background: statusColor[k], display: "inline-block" }} />{v}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Room Grid by Floor */}
+              {[1, 2, 3].map(floor => {
+                const floorRooms = filteredRooms.filter(r => r.floor === floor);
+                if (!floorRooms.length) return null;
+                const floorType = floor === 1 ? "Standard" : floor === 2 ? "Deluxe" : "Suite";
+                return (
+                  <div key={floor} style={{ marginBottom: 24 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: "#888", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 10 }}>
+                      Floor {floor} — {floorType}
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(84px, 1fr))", gap: 10 }}>
+                      {floorRooms.map(room => (
+                        <button key={room.id} onClick={() => setSelectedRoom(room)}
+                          style={{
+                            border: `3px solid ${selectedRoom?.id === room.id ? "#1a1a1a" : statusColor[room.status]}`,
+                            borderRadius: 12,
+                            background: statusColor[room.status],
+                            padding: "16px 8px", cursor: "pointer", transition: "all 0.15s",
+                            display: "flex", flexDirection: "column", alignItems: "center", gap: 5,
+                            boxShadow: selectedRoom?.id === room.id ? `0 4px 16px ${statusColor[room.status]}88` : "none",
+                            transform: selectedRoom?.id === room.id ? "scale(1.06)" : "scale(1)",
+                          }}>
+                          <span style={{ fontWeight: 800, fontSize: 16, color: "#fff" }}>{room.id}</span>
+                          <span style={{ fontSize: 10, color: "rgba(255,255,255,0.85)", fontWeight: 600 }}>{room.type.slice(0, 3).toUpperCase()}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Room Detail Panel */}
+            {selectedRoom && (
+              <div style={{ background: "#fff", border: "1px solid #ebebeb", borderRadius: 16, padding: 24, height: "fit-content", position: "sticky", top: 24 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
+                  <div>
+                    <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: "-1px" }}>Room {selectedRoom.id}</div>
+                    <div style={{ fontSize: 13, color: "#888" }}>Floor {selectedRoom.floor} · {selectedRoom.type}</div>
+                  </div>
+                  <button onClick={() => setSelectedRoom(null)} style={{ border: "none", background: "#f5f5f5", borderRadius: 8, width: 32, height: 32, cursor: "pointer", fontSize: 16, color: "#888" }}>✕</button>
+                </div>
+
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: statusBg[selectedRoom.status], color: statusColor[selectedRoom.status], padding: "5px 12px", borderRadius: 99, fontSize: 12, fontWeight: 700, marginBottom: 20 }}>
+                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: statusColor[selectedRoom.status], display: "inline-block" }} />
+                  {STATUS_LABELS[selectedRoom.status]}
+                </div>
+
+                {selectedRoom.status === "occupied" && (
+                  <div style={{ background: "#f8f8f7", borderRadius: 10, padding: 14, marginBottom: 18 }}>
+                    <div style={{ fontSize: 12, color: "#aaa", fontWeight: 600, marginBottom: 10, textTransform: "uppercase", letterSpacing: "0.05em" }}>Current Guest</div>
+                    <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>{selectedRoom.guest}</div>
+                    <div style={{ fontSize: 13, color: "#666" }}>Check-in: <b>{selectedRoom.checkIn}</b></div>
+                    <div style={{ fontSize: 13, color: "#666" }}>Check-out: <b>{selectedRoom.checkOut}</b></div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {selectedRoom.status === "available" && (
+                    <button onClick={() => { setCheckInModal(true); }}
+                      style={{ padding: "11px 0", background: "#1a1a1a", color: "#fff", border: "none", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
+                      Check In Guest
+                    </button>
+                  )}
+                  {selectedRoom.status === "occupied" && (
+                    <button onClick={() => setCheckOutModal(true)}
+                      style={{ padding: "11px 0", background: "#fff", color: "#ef4444", border: "1.5px solid #ef4444", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
+                      Check Out
+                    </button>
+                  )}
+                  {selectedRoom.status === "maintenance" && (
+                    <button onClick={() => {
+                      setRooms(prev => prev.map(r => r.id === selectedRoom.id ? { ...r, status: "available" } : r));
+                      setSelectedRoom(prev => ({ ...prev, status: "available" }));
+                      showToast(`Room ${selectedRoom.id} marked available`);
+                    }}
+                      style={{ padding: "11px 0", background: "#fff", color: "#f59e0b", border: "1.5px solid #f59e0b", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
+                      Mark as Available
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* CHECK IN/OUT TAB */}
+        {tab === "checkin" && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+            {/* Check In */}
+            <div style={{ background: "#fff", border: "1px solid #ebebeb", borderRadius: 16, padding: 28 }}>
+              <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 4 }}>Guest Check-In</div>
+              <div style={{ fontSize: 13, color: "#aaa", marginBottom: 22 }}>Assign a guest to an available room</div>
+              {["guest", "checkIn", "checkOut"].map(field => (
+                <div key={field} style={{ marginBottom: 14 }}>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>
+                    {field === "guest" ? "Guest Full Name" : field === "checkIn" ? "Check-In Date" : "Check-Out Date"}
+                  </label>
+                  <input type={field === "guest" ? "text" : "date"} value={form[field]}
+                    onChange={e => setForm(prev => ({ ...prev, [field]: e.target.value }))}
+                    placeholder={field === "guest" ? "e.g. John Smith" : ""}
+                    style={{ width: "100%", padding: "10px 13px", border: "1.5px solid #e8e8e8", borderRadius: 9, fontSize: 14, outline: "none", boxSizing: "border-box", fontFamily: "inherit" }} />
+                </div>
+              ))}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>Select Room</label>
+                <select value={form.room} onChange={e => setForm(prev => ({ ...prev, room: e.target.value }))}
+                  style={{ width: "100%", padding: "10px 13px", border: "1.5px solid #e8e8e8", borderRadius: 9, fontSize: 14, outline: "none", background: "#fff", cursor: "pointer" }}>
+                  <option value="">— Choose available room —</option>
+                  {rooms.filter(r => r.status === "available").map(r => (
+                    <option key={r.id} value={r.id}>Room {r.id} — Floor {r.floor} ({r.type})</option>
+                  ))}
+                </select>
+              </div>
+              <button onClick={() => {
+                if (!form.guest || !form.checkIn || !form.checkOut || !form.room) return;
+                const roomId = Number(form.room);
+                setRooms(prev => prev.map(r =>
+                  r.id === roomId ? { ...r, status: "occupied", guest: form.guest, checkIn: form.checkIn, checkOut: form.checkOut } : r
+                ));
+                showToast(`${form.guest} checked in to Room ${form.room}`);
+                setForm({ guest: "", checkIn: "", checkOut: "", room: "" });
+              }}
+                style={{ width: "100%", padding: "12px 0", background: "#1a1a1a", color: "#fff", border: "none", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
+                Confirm Check-In
+              </button>
+            </div>
+
+            {/* Check Out */}
+            <div style={{ background: "#fff", border: "1px solid #ebebeb", borderRadius: 16, padding: 28 }}>
+              <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 4 }}>Guest Check-Out</div>
+              <div style={{ fontSize: 13, color: "#aaa", marginBottom: 22 }}>Select an occupied room to check out</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, maxHeight: 380, overflowY: "auto" }}>
+                {rooms.filter(r => r.status === "occupied").map(room => (
+                  <div key={room.id} style={{ border: "1.5px solid #e8e8e8", borderRadius: 12, padding: "14px 16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>{room.guest}</div>
+                      <div style={{ fontSize: 12, color: "#aaa" }}>Room {room.id} · {room.type}</div>
+                      <div style={{ fontSize: 12, color: "#aaa" }}>Until: {room.checkOut}</div>
+                    </div>
+                    <button onClick={() => {
+                      setRooms(prev => prev.map(r =>
+                        r.id === room.id ? { ...r, status: "available", guest: null, checkIn: null, checkOut: null } : r
+                      ));
+                      showToast(`Room ${room.id} checked out`, "#3b82f6");
+                    }}
+                      style={{ padding: "8px 14px", background: "#fff", color: "#ef4444", border: "1.5px solid #ef4444", borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+                      Check Out
+                    </button>
+                  </div>
+                ))}
+                {rooms.filter(r => r.status === "occupied").length === 0 && (
+                  <div style={{ textAlign: "center", color: "#ccc", fontSize: 14, padding: 40 }}>No occupied rooms</div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* BOOKINGS TAB */}
+        {tab === "bookings" && (
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+              <div style={{ fontWeight: 700, fontSize: 17 }}>All Bookings <span style={{ color: "#aaa", fontWeight: 400, fontSize: 14 }}>({bookings.length})</span></div>
+              <button onClick={() => setBookingModal(true)}
+                style={{ padding: "9px 20px", background: "#1a1a1a", color: "#fff", border: "none", borderRadius: 9, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+                + New Booking
+              </button>
+            </div>
+            <div style={{ background: "#fff", border: "1px solid #ebebeb", borderRadius: 16, overflow: "hidden" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ background: "#fafafa", borderBottom: "1px solid #ebebeb" }}>
+                    {["Guest", "Room", "Type", "Check-In", "Check-Out", "Status", "Action"].map(h => (
+                      <th key={h} style={{ padding: "13px 18px", textAlign: "left", fontSize: 12, fontWeight: 700, color: "#888", textTransform: "uppercase", letterSpacing: "0.05em" }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {bookings.map((b, i) => (
+                    <tr key={b.id} style={{ borderBottom: i < bookings.length - 1 ? "1px solid #f5f5f5" : "none" }}>
+                      <td style={{ padding: "14px 18px", fontWeight: 600, fontSize: 14 }}>{b.guest}</td>
+                      <td style={{ padding: "14px 18px", fontSize: 14, color: "#555" }}>Room {b.room}</td>
+                      <td style={{ padding: "14px 18px", fontSize: 14, color: "#555" }}>{b.type}</td>
+                      <td style={{ padding: "14px 18px", fontSize: 14, color: "#555" }}>{b.checkIn}</td>
+                      <td style={{ padding: "14px 18px", fontSize: 14, color: "#555" }}>{b.checkOut}</td>
+                      <td style={{ padding: "14px 18px" }}>
+                        <span style={{
+                          background: b.status === "confirmed" ? "#f0fdf4" : "#fffbeb",
+                          color: b.status === "confirmed" ? "#16a34a" : "#d97706",
+                          fontSize: 12, fontWeight: 700, padding: "3px 10px", borderRadius: 99
+                        }}>
+                          {b.status === "confirmed" ? "Confirmed" : "Pending"}
+                        </span>
+                      </td>
+                      <td style={{ padding: "14px 18px" }}>
+                        <button onClick={() => handleCancelBooking(b.id)}
+                          style={{ padding: "6px 12px", background: "#fff", color: "#ef4444", border: "1.5px solid #fecaca", borderRadius: 7, fontWeight: 600, fontSize: 12, cursor: "pointer" }}>
+                          Cancel
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {bookings.length === 0 && (
+                    <tr><td colSpan={7} style={{ textAlign: "center", padding: 48, color: "#ccc", fontSize: 14 }}>No bookings yet</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Check-In Modal */}
+      {checkInModal && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
+          <div style={{ background: "#fff", borderRadius: 18, padding: 32, width: 380, boxShadow: "0 20px 60px rgba(0,0,0,0.15)" }}>
+            <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 20 }}>Check In — Room {selectedRoom?.id}</div>
+            {["guest", "checkIn", "checkOut"].map(field => (
+              <div key={field} style={{ marginBottom: 14 }}>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>
+                  {field === "guest" ? "Guest Name" : field === "checkIn" ? "Check-In Date" : "Check-Out Date"}
+                </label>
+                <input type={field === "guest" ? "text" : "date"} value={form[field]}
+                  onChange={e => setForm(p => ({ ...p, [field]: e.target.value }))}
+                  style={{ width: "100%", padding: "10px 13px", border: "1.5px solid #e8e8e8", borderRadius: 9, fontSize: 14, outline: "none", boxSizing: "border-box", fontFamily: "inherit" }} />
+              </div>
+            ))}
+            <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
+              <button onClick={() => setCheckInModal(false)} style={{ flex: 1, padding: "11px 0", background: "#f5f5f5", border: "none", borderRadius: 10, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+              <button onClick={handleCheckIn} style={{ flex: 1, padding: "11px 0", background: "#1a1a1a", color: "#fff", border: "none", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>Confirm</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Check-Out Modal */}
+      {checkOutModal && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
+          <div style={{ background: "#fff", borderRadius: 18, padding: 32, width: 360, boxShadow: "0 20px 60px rgba(0,0,0,0.15)", textAlign: "center" }}>
+            <div style={{ fontSize: 36, marginBottom: 12 }}>🚪</div>
+            <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 8 }}>Check Out Guest?</div>
+            <div style={{ fontSize: 14, color: "#888", marginBottom: 24 }}>
+              <b>{selectedRoom?.guest}</b> will be checked out of Room {selectedRoom?.id}. This action cannot be undone.
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => setCheckOutModal(false)} style={{ flex: 1, padding: "11px 0", background: "#f5f5f5", border: "none", borderRadius: 10, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+              <button onClick={handleCheckOut} style={{ flex: 1, padding: "11px 0", background: "#ef4444", color: "#fff", border: "none", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>Check Out</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* New Booking Modal */}
+      {bookingModal && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
+          <div style={{ background: "#fff", borderRadius: 18, padding: 32, width: 400, boxShadow: "0 20px 60px rgba(0,0,0,0.15)" }}>
+            <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 20 }}>New Booking</div>
+            {[["guest", "text", "Guest Full Name"], ["room", "number", "Room Number"], ["checkIn", "date", "Check-In Date"], ["checkOut", "date", "Check-Out Date"]].map(([f, t, label]) => (
+              <div key={f} style={{ marginBottom: 14 }}>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>{label}</label>
+                <input type={t} value={newBooking[f]}
+                  onChange={e => setNewBooking(p => ({ ...p, [f]: e.target.value }))}
+                  placeholder={f === "guest" ? "e.g. Emma Collins" : f === "room" ? "e.g. 204" : ""}
+                  style={{ width: "100%", padding: "10px 13px", border: "1.5px solid #e8e8e8", borderRadius: 9, fontSize: 14, outline: "none", boxSizing: "border-box", fontFamily: "inherit" }} />
+              </div>
+            ))}
+            <div style={{ marginBottom: 20 }}>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>Room Type</label>
+              <select value={newBooking.type} onChange={e => setNewBooking(p => ({ ...p, type: e.target.value }))}
+                style={{ width: "100%", padding: "10px 13px", border: "1.5px solid #e8e8e8", borderRadius: 9, fontSize: 14, outline: "none", background: "#fff" }}>
+                <option>Standard</option><option>Deluxe</option><option>Suite</option>
+              </select>
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => setBookingModal(false)} style={{ flex: 1, padding: "11px 0", background: "#f5f5f5", border: "none", borderRadius: 10, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+              <button onClick={handleAddBooking} style={{ flex: 1, padding: "11px 0", background: "#1a1a1a", color: "#fff", border: "none", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>Add Booking</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
